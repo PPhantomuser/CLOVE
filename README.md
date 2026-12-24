@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon.png" width="96" height="96" alt="Clove App Icon" />
+
 # Clove
 
 **The offline-first smart board classroom hub — zero internet, zero phone apps, zero extra hardware.**
