@@ -33,6 +33,23 @@ Every college lecture, faculty silently lose **5 to 10 minutes** before teaching
 
 ---
 
+## Screenshots
+
+| Teacher Profile Picker | 4-Digit PIN Pad (Shuffle & Recovery) |
+| :---: | :---: |
+| ![Clove Home Screen](screenshots/01-home.png) | ![Clove PIN Pad](screenshots/02-pin-pad.png) |
+
+| Subject Workspace & Smart Resume | Hybrid QR & 6-Digit Laptop Join Code |
+| :---: | :---: |
+| ![Clove Workspace](screenshots/03-workspace.png) | ![Clove QR and Laptop Code](screenshots/04-qr-and-laptop-code.png) |
+
+<p align="center">
+  <strong>Zero-App Phone Remote (Upload, Clicker, Mirror Live, Send Link)</strong><br /><br />
+  <img src="screenshots/05-phone-remote.png" alt="Clove Phone Remote" width="280" />
+</p>
+
+---
+
 ## Key Features
 
 - **100% Offline-First:** Teacher profiles, PINs, PDFs, videos, images, QR multi-file uploads, wireless slide clicker, live screen/camera mirroring, annotations, USB playback, and Guest Mode all work with **zero internet** over local Wi-Fi or a hotspot.
