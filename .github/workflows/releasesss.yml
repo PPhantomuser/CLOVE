@@ -1,0 +1,197 @@
+name: Build & Publish Clove Releases
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: read
+
+jobs:
+  build-desktop:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            bundles: dmg
+          - platform: windows-latest
+            bundles: nsis,msi
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout private source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri installers
+        uses: tauri-apps/tauri-action@v0
+        with:
+          args: --bundles ${{ matrix.bundles }}
+
+      - name: Collect desktop installers
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          find src-tauri/target/release/bundle -type f \( -name "*.dmg" -o -name "*.exe" -o -name "*.msi" \) -exec cp {} release-assets/ \;
+          ls -la release-assets
+
+      - name: Upload desktop installers artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clove-${{ matrix.platform }}
+          path: release-assets/*
+
+  build-android:
+    name: Build (Android APK)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout private source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & build tools
+        run: |
+          set +o pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
+
+      - name: Setup Rust stable + Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install system libs for Tauri CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Initialize Android project if missing
+        run: |
+          if [ ! -d "src-tauri/gen/android" ]; then
+            npx tauri android init --ci
+          fi
+
+      - name: Build Android universal APK
+        run: npx tauri android build --apk --debug
+
+      - name: Collect Android APK
+        run: |
+          mkdir -p release-assets
+          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          cp "$APK_PATH" release-assets/Clove-android.apk
+          ls -la release-assets
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clove-android
+          path: release-assets/*
+
+  publish-public-release:
+    name: Publish to PPhantomuser/CLOVE Releases
+    needs: [build-desktop, build-android]
+    if: always() && (needs.build-desktop.result == 'success' || needs.build-android.result == 'success')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all built installers
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Show installers ready for release
+        run: ls -la artifacts
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish release to public CLOVE repo
+        if: env.PUBLIC_RELEASE_TOKEN != ''
+        env:
+          PUBLIC_RELEASE_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: PPhantomuser/CLOVE
+          token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Clove ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: true
+          generate_release_notes: false
+          body: |
+            ## Clove ${{ steps.meta.outputs.tag }}
+
+            Offline-first classroom smart board hub — zero internet, zero phone apps, zero extra hardware.
+
+            ### Downloads
+            - **Windows OPS (64-bit):** `*_x64-setup.exe` or `*.msi`
+            - **Android Smart Board Panel:** `Clove-android.apk`
+            - **macOS (Apple Silicon / Preview):** `*.dmg`
+
+            See the main [README](https://github.com/PPhantomuser/CLOVE) for installation and quick-start instructions.
+          files: artifacts/*
+
+      - name: Explain how to publish if secret is not configured
+        if: env.PUBLIC_RELEASE_TOKEN == ''
+        env:
+          PUBLIC_RELEASE_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+        run: |
+          echo "PUBLIC_RELEASE_TOKEN secret is not set yet."
+          echo "Installers were built cleanly and saved as workflow artifacts on this run."
+          echo "To auto-publish directly to https://github.com/PPhantomuser/CLOVE/releases,"
+          echo "add a fine-grained GitHub token secret named PUBLIC_RELEASE_TOKEN (Contents: Read & write on PPhantomuser/CLOVE only)."
